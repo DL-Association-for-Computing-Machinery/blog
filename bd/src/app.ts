@@ -29,6 +29,18 @@ export const prisma = new PrismaClient();
 export const app = express();
 const production = process.env.NODE_ENV === "production";
 const origin = process.env.WEB_ORIGIN || "http://localhost:5173";
+if (
+  production &&
+  (!process.env.WEB_ORIGIN ||
+    new URL(origin).protocol !== "https:" ||
+    new URL(origin).origin !== origin)
+) {
+  throw new Error(
+    "WEB_ORIGIN must be an HTTPS origin without a trailing slash in production",
+  );
+}
+if (process.env.TRUST_LOOPBACK_PROXY === "true")
+  app.set("trust proxy", "loopback");
 function trustedOrigin(req: Request) {
   const source = req.get("origin");
   if (source === origin) return true;

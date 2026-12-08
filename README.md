@@ -20,7 +20,7 @@
 
 另见 [深色模式](docs/previews/home-dark.png)、[手机首页](docs/previews/home-mobile.png)、[文章页](docs/previews/article-desktop.png)。
 
-## 目录
+## 项目架构与代码入口
 
 ```text
 fd/                 React 19 + Vite + TypeScript
@@ -36,6 +36,7 @@ db/
   dev-services.mjs          无 Docker 时的本地联调工具
 tests/              Playwright 浏览器和真实 API 集成测试
 docs/previews/      实际运行截图
+deploy/             同机 HTTPS 反向代理示例
 ```
 
 ## 启动
@@ -60,7 +61,7 @@ npm run dev
 - API 健康检查：<http://localhost:4000/api/health>
 - MinIO 控制台：<http://localhost:9001>（开发凭据见 `.env.example`）
 
-Vite 将 `/api` 代理到 4000 端口。开发环境支持 `localhost:5173`、`127.0.0.1:5173` 和内网 IP 的 5173 端口；生产环境只接受 `WEB_ORIGIN` 指定的来源。如果更改 API 端口，需要同步修改 `fd/vite.config.ts`。仅运行前端时会标注“示例预览”，可体验阅读和本机草稿；注册、评论、上传和发布需要后端在线。
+Vite 固定监听 5173，将 `/api` 请求转发到本机 API。它和后端都优先使用进程环境中的 `PORT`，其次读取 `bd/.env`，默认 4000。改端口后重启开发服务。开发环境允许 localhost、127.0.0.1 和内网 IP 的 5173 端口访问。开发服务器离线时可以阅读示例或写本机草稿。生产构建遇到 API 故障会显示重试入口。
 
 ### 没有启动 Docker 时
 
@@ -77,7 +78,7 @@ npm run db:seed
 npm run dev
 ```
 
-这台 Windows 机器的 5432 端口无法绑定，当前本地 `.env` 使用 `127.0.0.1:55432`；工具会自动读取该端口。其他机器遇到相同情况也可在 `DATABASE_URL` 中指定一个空闲端口。
+如果 5432 已被占用，在 `bd/.env` 的 `DATABASE_URL` 中指定一个空闲端口，例如 55432。本地工具会读取该端口。Docker 方式则需同时调整 PostgreSQL 的宿主机端口映射。
 
 为兼容 Windows 中文项目路径，本地工具将 PostgreSQL 运行文件和数据库放到系统临时目录中的 `ecut-*` 子目录，启动时输出准确路径；模拟对象存放在项目 `.local/media`。这些数据仅用于开发，可被系统临时文件清理影响。需要长期保存的数据请使用 Docker 数据卷或独立 PostgreSQL。停止工具使用所在终端的 Ctrl+C。
 
@@ -85,15 +86,24 @@ npm run dev
 
 ```mermaid
 flowchart LR
-  Browser[React 浏览器] -->|同源 /api| API[Express]
+  Browser[React 浏览器] -->|页面与同源 /api| Gateway[Vite 开发代理 / Nginx HTTPS]
+  Gateway -->|页面与静态资源| Web[开发模块 / fd/dist]
+  Gateway -->|保留 /api 路径| API[Express]
   API --> Prisma[Prisma]
   Prisma --> DB[(PostgreSQL)]
   API -->|上传图片| Storage[S3 接口 / MinIO 集群]
   Browser -->|图片 URL| Storage
-  API -->|文件 key、类型、大小、所有者| DB
 ```
 
 关系模型使用独立的 User、Session、Post、Category、Tag、PostTag、Comment、Asset 表。文章和标签通过联合主键关联；评论有父评论关系；文章状态、发布时间、作者、分类、评论时间等查询字段建立索引。数据库迁移已经随代码提供。
+
+| 要查的功能 | 从哪里读 |
+| --- | --- |
+| 页面入口、路由、会话、站内搜索 | `fd/src/main.tsx` → `App.tsx`、`context.ts`；HTTP 请求统一经过 `api.ts` |
+| 文章列表、阅读、写作、归档与个人文章 | `fd/src/Home.tsx`、`Article.tsx`、`Editor.tsx`、`Pages.tsx` |
+| 服务监听、鉴权、路由和上传 | `bd/src/index.ts` → `app.ts`；密码与文件签名校验在 `security.ts` |
+| 数据关系与初始化 | `bd/prisma/schema.prisma`、`migrations/`、`seed.ts`。迁移创建基础分类，种子额外导入示例内容 |
+| 启动、生产构建、回归用例 | 根目录及两个工作区的 `package.json`、`bd/test/` 与 `tests/blog.spec.ts` |
 
 PostgreSQL 不保存图片字节或 Base64 图片。`Asset` 只记录对象 key、大小、MIME 和所有者；封面通过 `coverId` 关联，Markdown 正文使用存储服务提供的 URL。上传成功但数据库写入失败时会尝试删除刚上传的对象。
 
@@ -152,6 +162,32 @@ PW_CHANNEL=chromium npm run test:e2e
 
 测试包括筛选搜索、收藏、主题持久化、手机布局、实际注册和写作、编辑恢复、权限隔离、评论回复、伪造文件拒绝、图片存储和读取。集成测试会创建测试账号与图片，并删除其测试文章；请只对开发数据库运行。写入限流为每分钟 12 次，连续重跑遇到 429 时等待窗口结束即可。
 
-本机已实际验证 PostgreSQL 迁移与种子、S3rver 上传读取，以及桌面和手机页面；Docker Engine 未启动，因此 MinIO 两套配置仅完成 Compose 静态校验，未验证集群运行或节点故障切换。
+本机验证覆盖空 PostgreSQL 数据库迁移（5 个分类、0 篇文章）、种子、S3rver 图片上传读取、桌面和手机页面。生产构建也通过了本机 Nginx 临时 HTTPS 站点的健康检查、Secure 会话 Cookie、文章深链接刷新、API 中断提示和恢复重试。两套 MinIO 配置通过 Compose 静态校验；Docker Engine 未启动，集群运行和节点故障切换仍需在目标环境验证。
 
-部署时，前端构建产物为 `fd/dist`，后端入口为 `bd/dist/src/index.js`。在 `bd` 工作目录执行 `npm start`；先注入生产环境变量并运行迁移。网站反向代理应将 `/api` 转发到 Express，其余路径通过 `try_files $uri /index.html` 支持 React Router 刷新；域名通过 HTTPS 访问。示例内容与管理员种子按需初始化，生产迁移不会自动插入示例。
+## 单台 Linux 服务器部署
+
+示例假定代码位于 `/srv/blog`，Nginx 直接接收浏览器 HTTPS 请求，Express 在同一台主机运行。部署前准备域名及证书、PostgreSQL 数据库、可公开读取图片的 S3 兼容桶，以及仅供后端使用的桶凭据。
+
+| 项目 | 本地开发 | 服务器 |
+| --- | --- | --- |
+| 网页与 API | Vite 在 5173 提供页面并代理 `/api` | Nginx 提供 `fd/dist` 并转发 `/api/`；React 路由可直接刷新 |
+| 后端监听 | `HOST` 默认 `0.0.0.0`，`PORT` 默认 4000 | `NODE_ENV=production` 时默认监听 `127.0.0.1`；修改 `PORT` 时也要改 Nginx 上游 |
+| 来源与会话 | `WEB_ORIGIN=http://localhost:5173`，允许本地 HTTP | `WEB_ORIGIN=https://blog.example.org`，填写实际来源且不带末尾斜杠；登录 Cookie 仅通过 HTTPS 发送 |
+| 客户端 IP | 默认使用直接连接的 IP | 同机 Nginx 覆盖转发头，API 设置 `TRUST_LOOPBACK_PROXY=true`，限流按访客 IP 计数 |
+| 数据库与图片 | 开发 Compose 或本机 PostgreSQL + S3rver | `DATABASE_URL` 和 `S3_ENDPOINT` 从 API 所在主机可达；`S3_PUBLIC_URL` 是访客可访问的 HTTPS 桶地址或 CDN 前缀 |
+| 内容初始化 | 可运行 `db:seed` 导入 6 篇示例 | 新站运行 `db:migrate` 后即有 5 个分类，可注册并发布第一篇文章。运行 `db:seed` 也会导入示例 |
+
+1. 在项目根目录准备 `bd/.env`。可从 `bd/.env.example` 起步，按上表替换域名、数据库和存储配置，并限制文件读取权限。构建、生成 Prisma 客户端及迁移需要开发依赖。
+
+   ```bash
+   cd /srv/blog
+   npm ci --include=dev
+   npm run db:generate
+   npm run build
+   npm run db:migrate
+   npm start -w bd
+   ```
+
+2. 正式运行时用进程管理器常驻后端。例如 systemd 服务的 `WorkingDirectory` 设为 `/srv/blog/bd`，`ExecStart` 使用服务器上 `command -v node` 的绝对路径加 `/srv/blog/bd/dist/src/index.js`，并设置 `Restart=on-failure`。该工作目录决定 dotenv 从哪里加载 `.env`。
+3. 在 [Nginx 站点配置](deploy/blog.nginx.conf) 中替换域名、证书文件和静态目录，将配置放入 Nginx 已启用的站点目录。确保 Nginx 用户能读取构建产物，然后执行 `sudo nginx -t && sudo systemctl reload nginx`。示例为单层代理；前面另有 CDN 或负载均衡时，需要按实际可信代理配置客户端 IP。
+4. 访问 `https://你的域名/api/health`，应返回 `{"status":"ok"}`，这会实际查询数据库。再刷新文章深链接，登录并上传一张图片，从浏览器打开图片地址，分别确认静态路由、Cookie 与存储读写。正文 Markdown 保存了上传时的完整图片地址，迁站时应保留旧地址或迁移正文链接。

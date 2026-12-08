@@ -21,7 +21,6 @@ import {
   Loader2,
 } from "lucide-react";
 import { api } from "./api";
-import { demoPosts, demoCategories, demoTags } from "./data";
 import type { Category, Tag, Post, User } from "./types";
 import { Context, useBlog } from "./context";
 import { Avatar, Brand, Modal } from "./components";
@@ -31,11 +30,13 @@ import Editor from "./Editor";
 import { Archive, About, NotFound, MyPosts } from "./Pages";
 
 export default function App() {
-  const [posts, setPosts] = useState<Post[]>(demoPosts);
-  const [total, setTotal] = useState(demoPosts.length);
-  const [categories, setCategories] = useState<Category[]>(demoCategories);
-  const [tags, setTags] = useState<Tag[]>(demoTags);
-  const [mode, setMode] = useState<"loading" | "live" | "demo">("loading");
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [total, setTotal] = useState(0);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [tags, setTags] = useState<Tag[]>([]);
+  const [mode, setMode] = useState<"loading" | "live" | "demo" | "error">(
+    "loading",
+  );
   const [user, setUser] = useState<User | null>(null);
   const [auth, setAuth] = useState(false);
   const [search, setSearch] = useState(false);
@@ -66,7 +67,16 @@ export default function App() {
       setUser(me);
       setMode("live");
     } catch {
-      setMode("demo");
+      if (import.meta.env.DEV) {
+        const { demoPosts, demoCategories, demoTags } = await import("./data");
+        setPosts(demoPosts);
+        setTotal(demoPosts.length);
+        setCategories(demoCategories);
+        setTags(demoTags);
+        setMode("demo");
+      } else {
+        setMode("error");
+      }
     }
   }
   useEffect(() => {
@@ -190,20 +200,36 @@ export default function App() {
         </div>
       </header>
       <main id="main">
-        <Routes>
-          <Route path="/" element={<Home />} />
-          <Route path="/categories" element={<Home categoryView />} />
-          <Route path="/article/:slug" element={<Article />} />
-          <Route path="/archive" element={<Archive />} />
-          <Route path="/about" element={<About />} />
-          <Route path="/write" element={<Editor key={location.pathname} />} />
-          <Route
-            path="/edit/:slug"
-            element={<Editor key={location.pathname} />}
-          />
-          <Route path="/my-posts" element={<MyPosts />} />
-          <Route path="*" element={<NotFound />} />
-        </Routes>
+        {mode === "error" ? (
+          <div className="search-empty" role="alert">
+            <p>暂时无法连接博客服务。</p>
+            <button
+              className="button button-navy"
+              onClick={() => void refresh()}
+            >
+              重新连接
+            </button>
+          </div>
+        ) : mode === "loading" ? (
+          <p className="search-empty" role="status">
+            正在加载博客…
+          </p>
+        ) : (
+          <Routes>
+            <Route path="/" element={<Home />} />
+            <Route path="/categories" element={<Home categoryView />} />
+            <Route path="/article/:slug" element={<Article />} />
+            <Route path="/archive" element={<Archive />} />
+            <Route path="/about" element={<About />} />
+            <Route path="/write" element={<Editor key={location.pathname} />} />
+            <Route
+              path="/edit/:slug"
+              element={<Editor key={location.pathname} />}
+            />
+            <Route path="/my-posts" element={<MyPosts />} />
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        )}
       </main>
       <footer className="site-footer">
         <div className="footer-inner">
@@ -270,7 +296,9 @@ function AuthModal({
     setError("");
     if (mode !== "live") {
       setError(
-        "当前为示例预览。请先按 README 启动 PostgreSQL 与后端服务，再登录或注册。",
+        mode === "demo"
+          ? "示例预览暂不支持登录，请先启动本地后端。"
+          : "服务暂未就绪，请稍后重试。",
       );
       return;
     }

@@ -18,7 +18,10 @@ export async function api<T>(
         ? options.headers
         : { "Content-Type": "application/json", ...options.headers },
   });
-  const body = await response.json().catch(() => ({}));
+  if (response.status === 204) return undefined as T;
+  const body = await response.json().catch(() => {
+    throw new ApiError(response.status, "博客服务返回了无效响应，请稍后重试");
+  });
   if (!response.ok)
     throw new ApiError(
       response.status,

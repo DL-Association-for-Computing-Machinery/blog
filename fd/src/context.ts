@@ -6,7 +6,7 @@ export interface BlogContext {
   categories: Category[];
   tags: Tag[];
   user: User | null;
-  mode: "loading" | "live" | "demo";
+  mode: "loading" | "live" | "demo" | "error";
   login: () => void;
   notify: (message: string) => void;
   refresh: () => Promise<void>;
